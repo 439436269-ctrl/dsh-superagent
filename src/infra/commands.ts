@@ -8,6 +8,9 @@ import type { Deployment } from '../deployment.ts'
 
 const exec = promisify(execFile)
 const TIMEOUT_MS = 90_000
+/** A lark-cli argument list naming the bot profile it must speak as, leaving one the caller already named. */
+export const profileArgs = (args: readonly string[], profile?: string): string[] =>
+  profile && !args.includes('--profile') ? [...args, '--profile', profile] : [...args]
 /**
  * Error thrown by Commands when a CLI invocation fails, capturing stderr diagnostics, API error codes, and exit status without echoing command arguments.
  * Source channels and pollers inspect its code to distinguish deleted conversations from retryable failures.
@@ -61,17 +64,24 @@ export class Commands {
   /**
    * @param resolved - returns the resolved deployment setup, or throws while setup is still pending.
    * @param environment - variables overriding `process.env` for every command (such as isolated git settings).
+   * @param profile - the lark-cli profile every Feishu command speaks as, so one deployment's several bots never answer for each other.
    */
-  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal) {}
+  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal,
+    private readonly profile?: string) {}
   get deployment(): Deployment { return this.resolved() }
   get repository(): string { return this.deployment.repository }
+  /** The same caller, speaking as one Feishu bot profile: every `lark` call names it unless the caller already did. */
+  forProfile(profile?: string): Commands {
+    if (!profile || profile === this.profile) return this
+    return new Commands(this.resolved, this.environment, this.signal, profile)
+  }
   /** The same caller, talking to another repository: API paths and page reads are prefixed with it instead. */
   forRepository(repository: string): Commands {
     if (repository === this.deployment.repository) return this
     const resolved = this.resolved
-    return new Commands(() => ({ ...resolved(), repository }), this.environment, this.signal)
+    return new Commands(() => ({ ...resolved(), repository }), this.environment, this.signal, this.profile)
   }
-  withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
+  withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal]), this.profile) : this }
   async run(program: string, args: string[], cwd?: string): Promise<string> {
     try {
       const { stdout } = await exec(program, args, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
@@ -110,7 +120,8 @@ export class Commands {
   async lark<T>(args: string[], cwd?: string): Promise<T> {
     const bot = this.deployment.feishu
     if (!bot) throw new Error('The Feishu Source has no working bot CLI')
-    const output = await this.run(bot.cli, [...args, '--as', 'bot', '--format', 'json'], cwd)
+    const named = profileArgs(args, this.profile)
+    const output = await this.run(bot.cli, [...named, '--as', 'bot', '--format', 'json'], cwd)
       .catch((error: unknown) => { throw membership(error) })
     const result = JSON.parse(output) as { ok: boolean; data: T; error?: { code?: number; message?: string } }
     const code = result.error?.code

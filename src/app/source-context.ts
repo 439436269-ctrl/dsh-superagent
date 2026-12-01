@@ -33,10 +33,12 @@ export interface SourceContextDeps {
 export function sourceContextOf(deps: SourceContextDeps, kind: { kind: string; health: readonly string[] }, instance = kind.kind): SourceContext {
   const { store } = deps
   const health = deps.sources.healthEntries(kind.health)
+  // The bot this instance speaks as: every lark call names it, so two Feishu apps never read or answer for each other.
+  const app = deps.sources.instance<{ app?: string }>(instance)?.config.app?.trim() || undefined
   return {
     instance,
     get deployment() { return deps.deployment },
-    commands: deps.commands,
+    commands: deps.commands.forProfile(app),
     ready: deps.ready,
     configured: () => deps.configured(),
     get problem() { return [deps.feishuProblem, deps.setupProblem].find(problem => problem?.place === kind.kind) },

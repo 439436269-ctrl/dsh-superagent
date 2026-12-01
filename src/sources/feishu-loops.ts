@@ -7,6 +7,7 @@ import { threadKey, type Thread, type Trigger } from '../core/index.ts'
 import { feishuChatLink } from './feishu-channel.ts'
 import type { FeishuBot } from '../deployment.ts'
 import { validItems, type Tally } from '../infra/commands.ts'
+import { CliError } from '../infra/commands.ts'
 import { agentEnvironment } from '../infra/environment.ts'
 import { readFeishu, type FeishuRef } from './feishu-read.ts'
 import { feishuRef, feishuTime, feishuTrigger, HistoricalMessageSchema, historyEvent, HistoryPageSchema, SOURCE, topicEvent }
@@ -18,6 +19,9 @@ import type { FeishuConfig } from './feishu.ts'
 
 export const runFeishu = (ctx: SourceContext, signal: AbortSignal): Promise<unknown> =>
   Promise.allSettled([watch, backfillLoop, chatNamesLoop].map(loop => loop(ctx, signal)))
+/** Whether Feishu refused because this bot is no longer a member of the conversation, which no retry can change. */
+export const forgotten = (error: unknown): boolean => error instanceof CliError
+  && (error.code === 230002 || error.code === 232011 || /out of the chat|not in the chat|not in the group/i.test(error.message))
 // The bound instance's configuration, so a second Feishu instance does not inherit the first one's.
 const enabled = (ctx: SourceContext): FeishuConfig | undefined => ctx.config<FeishuConfig>()
 const bot = (ctx: SourceContext): FeishuBot => {
@@ -177,7 +181,18 @@ async function backfillLoop(ctx: SourceContext, signal: AbortSignal): Promise<vo
       try {
         await backfillChat(ctx, chatId, direct, since, started, signal, tally)
         if (!signal.aborted) ctx.state.set(cursorKey, cursorAt(started))
-      } catch (error) { if (!signal.aborted) errors.push(`${chatId}: ${String(error)}`) }
+      } catch (error) {
+        if (signal.aborted) break
+        // A direct chat this bot was removed from never answers again: forget it instead of failing every minute; a later
+        // message from that person recreates it through the event stream.
+        if (direct && forgotten(error)) {
+          const remaining = { ...ctx.state.get(KV.feishu.chats) ?? {} }
+          delete remaining[chatId]
+          ctx.state.set(KV.feishu.chats, remaining)
+          continue
+        }
+        errors.push(`${chatId}: ${String(error)}`)
+      }
     }
     await pollThreads(ctx, signal, tally)
     const skipped = tally.skipped ? `; ${tally.skipped} unreadable messages skipped` : ''
