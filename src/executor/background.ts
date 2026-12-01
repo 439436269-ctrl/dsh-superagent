@@ -47,6 +47,8 @@ export const cancelled = new WeakSet<Agent>()
 /** The pending join of each worker's subagents, which DSH cannot cancel, so a later look joins the same one. */
 const joins = new WeakMap<Agent, Promise<boolean>>()
 function childrenEnd(subagents: Subagents, agent: Agent): Promise<boolean> {
+  // A host older than the one this build was written against has no join; its workers simply end with their turn.
+  if (typeof subagents.waitForChildren !== 'function') return Promise.resolve(false)
   let join = joins.get(agent)
   if (!join) {
     join = subagents.waitForChildren(agent).finally(() => { joins.delete(agent) })
@@ -140,7 +142,8 @@ export async function collectJob(ctx: Context, sessionId: string, job: { id: str
  */
 export async function stopSubagents(ctx: Context, agent: Agent, keepInbox = false): Promise<void> {
   const subagents = subagentsOf(ctx)
-  if (!subagents) return
+  // A host without the catalog cannot drain; the worker's turn is still cancelled below.
+  if (!subagents || typeof subagents.listChildren !== 'function' || typeof subagents.drainChildren !== 'function') return
   // The catalog lists every subagent the Session had; one that ended has no agent.
   const live = (await subagents.listChildren(agent.id)).map(child => child.id).filter(id => ctx.agents.get(id as SessionId))
   if (!live.length) return

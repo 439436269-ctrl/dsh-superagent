@@ -27,6 +27,18 @@ export const shortTitle = (title: string): string => title.length > TITLE_CHARS 
 /** Collapses whitespace so two renderings of the same sentence compare equal. */
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
 /**
+ * The app that must carry a reply: the channel's own profile when it has one, else the profile of a newer channel on the same
+ * conversation. A ticket opened before a deployment's second Feishu app keeps a channel with no profile, and answering through
+ * the default app is refused as "bot is not in the chat" even though the chat does receive the newer app.
+ */
+export function profiledChannel(channel: ChannelRef, newer: readonly (ChannelRef | undefined)[]): ChannelRef {
+  if (channel.address.larkProfile) return channel
+  const match = newer.find(candidate => candidate?.address.larkProfile && candidate.address.chatId === channel.address.chatId)
+  const profile = match?.address.larkProfile
+  return profile ? { ...channel, address: { ...channel.address, larkProfile: profile } } : channel
+}
+
+/**
  * Whether a message only restates something this conversation already carries: equal after whitespace, or — for a message
  * long enough to be a real answer — one that contains an earlier message whole. Short greetings stay sendable.
  */
@@ -151,11 +163,14 @@ export class Replies extends EnginePart {
    * attached to it (a ticket started from the dispatcher has no Channel of its own), else its first Channel.
    */
   private sourceChannel(ticket: Ticket): ChannelRef | undefined {
+    const newer = [...ticket.inputs].reverse().filter(input => input.kind === 'trigger')
+      .map(input => input.kind === 'trigger' ? this.repo.triggers.get(input.triggerId)?.channel : undefined)
     const source = this.source(ticket)?.channel
-    if (source) return source
+    if (source) return profiledChannel(source, newer)
     const human = [...ticket.inputs].reverse().find(input => input.kind === 'trigger' && input.human && !input.context
       && this.repo.triggers.get(input.triggerId)?.channel)
     const attached = human?.kind === 'trigger' ? this.repo.triggers.get(human.triggerId)?.channel : undefined
-    return attached ?? ticket.channels[0]
+    const channel = attached ?? ticket.channels[0]
+    return channel ? profiledChannel(channel, newer) : undefined
   }
 }
