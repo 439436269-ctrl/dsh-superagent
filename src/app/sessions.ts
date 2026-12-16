@@ -317,9 +317,10 @@ export class Sessions {
     if (master) {
       // win32 port: a restriction may only name tools that are known, and the shell tool is `bash` on POSIX but `pwsh`
       // on Windows, so the list keeps whichever of the two this profile registers.
-      const shell = ['bash', 'pwsh'].filter(name => agent.ctx.tools.get(name))
+      const parent = scopeParentOf(agent)
+      const shell = ['bash', 'pwsh'].filter(name => agent.ctx.tools.get(name, parent))
       const allow = ['skill', ...shell, 'read', 'read_image', 'job_output', 'job_list', 'job_kill']
-        .filter(name => agent.ctx.tools.get(name))
+        .filter(name => agent.ctx.tools.get(name, parent))
       binding.disposers.push(agent.ctx.tools.restrict({ allow }),
         agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent))))
     } else if (role === 'worker') {

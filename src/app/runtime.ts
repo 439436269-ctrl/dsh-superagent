@@ -353,7 +353,7 @@ export class Runtime extends Service implements SourceHost {
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(), restartSoon: (delayMs?: number) => this.restartSoon(delayMs), dispatcher: () => this.dispatcher(), setDispatcher: (id: string | null) => this.setDispatcher(id), sessionsList: () => this.dispatcherSessions(),
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.modelController.catalog(), restartSoon: (delayMs?: number) => this.restartSoon(delayMs), dispatcher: () => this.dispatcher(), setDispatcher: (id: string | null) => this.setDispatcher(id), sessionsList: () => this.dispatcherSessions(),
       archiveSessions: (request: { days?: number; dryRun?: boolean }): Promise<SessionArchiveReport> => this.archive.run(request) }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
